@@ -7,7 +7,14 @@ import { version as APP_VERSION } from '../package.json'
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
+// 'Z<n>' are the indoor (zaalhockey) variants of the youth categories — KNHB
+// indoor has its own player counts, match length and court, so each is a
+// separate key rather than a flag layered over the outdoor one: everything
+// keyed by age group (AGE_CONFIG, formations, saved layouts, the match clock)
+// then picks up the right indoor rules without further plumbing. There's no
+// indoor O7 competition and no senior indoor team here, so neither has one.
 type AgeGroup = 'U7' | 'U8' | 'U9' | 'U10' | 'U11' | 'U12' | 'U14' | 'U16' | 'U18' | 'Senioren'
+  | 'Z8' | 'Z9' | 'Z10' | 'Z11' | 'Z12' | 'Z14' | 'Z16' | 'Z18'
 type View = 'home' | 'setup' | 'game' | 'history' | 'profile' | 'messages' | 'matchDetail' | 'team' | 'playerProfile' | 'staffProfile'
 
 interface Player {
@@ -109,6 +116,9 @@ interface TacticsBoard {
 interface SavedGame {
   id: string
   date: string
+  // Scheduled kickoff ("09:30") for official fixtures — only there to tell
+  // apart and order the several matches a team can play on one day (indoor).
+  time?: string
   club: string
   team: string
   ageGroup: AgeGroup
@@ -321,7 +331,7 @@ function splitClubAndTeam(full: string): [string, string] {
 // centrally fixed by the KNHB (districts and clubs set their own timing), so
 // 2x15 min here is a reasonable placeholder — adjust if SC Muiden's actual
 // district uses something else.
-const AGE_CONFIG: Record<AgeGroup, { total: number; field: number; label: string; dual?: boolean; periods: number; periodSec: number }> = {
+const AGE_CONFIG: Record<AgeGroup, { total: number; field: number; label: string; dual?: boolean; indoor?: boolean; periods: number; periodSec: number }> = {
   U7:      { total: 6,  field: 6,  label: 'U7 — 3 tegen 3 (KNHB O7), 2 velden', dual: true, periods: 2, periodSec: 15 * 60 },
   U8:      { total: 6,  field: 6,  label: 'U8 — 3 tegen 3 (KNHB O8), 2 velden', dual: true, periods: 2, periodSec: 15 * 60 },
   U9:      { total: 6,  field: 5,  label: 'U9 — 6 spelers (5 veld + 1 keeper, KNHB O9 6-tegen-6)', periods: 2, periodSec: 25 * 60 },
@@ -332,7 +342,24 @@ const AGE_CONFIG: Record<AgeGroup, { total: number; field: number; label: string
   U16:     { total: 11, field: 10, label: 'U16 — 11 spelers (10 veld + 1 keeper)', periods: 4, periodSec: 17.5 * 60 },
   U18:     { total: 11, field: 10, label: 'U18 — 11 spelers (10 veld + 1 keeper)', periods: 4, periodSec: 17.5 * 60 },
   Senioren:{ total: 11, field: 10, label: 'Sr. — 11 spelers (10 veld + 1 keeper)', periods: 4, periodSec: 17.5 * 60 },
+  // Indoor, per the KNHB zaal rules: O8 plays 5 tegen 5 without a keeper
+  // (2x10 min); O9/O10 play 6 tegen 6 including the keeper (2x15 min); the
+  // older junior categories also put 6 on the court (5 + keeper, a squad of
+  // up to 12) for 2x20 min. Matches are played on a 40x20m wooden court.
+  Z8:  { total: 5, field: 5, label: 'Zaal O8 — 5 tegen 5 zonder keeper (KNHB), 2x10 min', indoor: true, periods: 2, periodSec: 10 * 60 },
+  Z9:  { total: 6, field: 5, label: 'Zaal O9 — 6 tegen 6 incl. keeper (KNHB), 2x15 min', indoor: true, periods: 2, periodSec: 15 * 60 },
+  Z10: { total: 6, field: 5, label: 'Zaal O10 — 6 tegen 6 incl. keeper (KNHB), 2x15 min', indoor: true, periods: 2, periodSec: 15 * 60 },
+  Z11: { total: 6, field: 5, label: 'Zaal O11 — 6 spelers (5 veld + 1 keeper), 2x20 min', indoor: true, periods: 2, periodSec: 20 * 60 },
+  Z12: { total: 6, field: 5, label: 'Zaal O12 — 6 spelers (5 veld + 1 keeper), 2x20 min', indoor: true, periods: 2, periodSec: 20 * 60 },
+  Z14: { total: 6, field: 5, label: 'Zaal O14 — 6 spelers (5 veld + 1 keeper), 2x20 min', indoor: true, periods: 2, periodSec: 20 * 60 },
+  Z16: { total: 6, field: 5, label: 'Zaal O16 — 6 spelers (5 veld + 1 keeper), 2x20 min', indoor: true, periods: 2, periodSec: 20 * 60 },
+  Z18: { total: 6, field: 5, label: 'Zaal O18 — 6 spelers (5 veld + 1 keeper), 2x20 min', indoor: true, periods: 2, periodSec: 20 * 60 },
 }
+
+const isIndoorAge = (ag: AgeGroup) => !!AGE_CONFIG[ag].indoor
+// The indoor counterpart of an outdoor age group, or null where there isn't one.
+const INDOOR_AGE: Partial<Record<AgeGroup, AgeGroup>> = { U8: 'Z8', U9: 'Z9', U10: 'Z10', U11: 'Z11', U12: 'Z12', U14: 'Z14', U16: 'Z16', U18: 'Z18' }
+const indoorAgeGroup = (ag: AgeGroup): AgeGroup | null => INDOOR_AGE[ag] ?? null
 
 // ── SC Muiden Teams ───────────────────────────────────────────────────────────
 // Team name encodes gender (M/J = Meisjes/Jongens) and KNHB age category
@@ -423,6 +450,23 @@ const POS_DUAL: PosDef[] = [
   { id: 'b_f', label: 'SP', x: 77.5, y: 18 },
 ]
 
+// Indoor O8 (KNHB, 5 tegen 5 zonder keeper) — five outfield players, no GK
+const POS_Z8_2_1_2: PosDef[] = [
+  { id: 'd1', label: 'RB', x: 72, y: 68 }, { id: 'd2', label: 'LB', x: 28, y: 68 },
+  { id: 'm1', label: 'CM', x: 50, y: 45 },
+  { id: 'f1', label: 'RS', x: 70, y: 20 }, { id: 'f2', label: 'LS', x: 30, y: 20 },
+]
+const POS_Z8_2_2_1: PosDef[] = [
+  { id: 'd1', label: 'RB', x: 72, y: 68 }, { id: 'd2', label: 'LB', x: 28, y: 68 },
+  { id: 'm1', label: 'RM', x: 72, y: 42 }, { id: 'm2', label: 'LM', x: 28, y: 42 },
+  { id: 'f1', label: 'SP', x: 50, y: 20 },
+]
+const POS_Z8_1_3_1: PosDef[] = [
+  { id: 'd1', label: 'CB', x: 50, y: 70 },
+  { id: 'm1', label: 'RM', x: 80, y: 46 }, { id: 'm2', label: 'CM', x: 50, y: 46 }, { id: 'm3', label: 'LM', x: 20, y: 46 },
+  { id: 'f1', label: 'SP', x: 50, y: 20 },
+]
+
 // U9 (KNHB O9, 6-tegen-6) — GK + 5 outfield, in three common shapes
 const POS_U9_2_2_1: PosDef[] = [
   { id: 'gk', label: 'K',  x: 50, y: 86 },
@@ -509,6 +553,12 @@ const FORMATIONS_11: FormationVariant[] = [
   { id: '1-3-4-3', name: '1-3-4-3', positions: POS_11_3_4_3 },
 ]
 
+const FORMATIONS_ZAAL: FormationVariant[] = [
+  { id: '1-2-2-1', name: '1-2-2-1 (standaard)', positions: POS_U9_2_2_1 },
+  { id: '1-1-3-1', name: '1-1-3-1', positions: POS_U9_1_3_1 },
+  { id: '1-2-1-2', name: '1-2-1-2', positions: POS_U9_2_1_2 },
+]
+
 // Every age group's available formation variants — the first is the default.
 // Ids only need to be unique within an age group's own list.
 const FORMATIONS: Record<AgeGroup, FormationVariant[]> = {
@@ -534,6 +584,20 @@ const FORMATIONS: Record<AgeGroup, FormationVariant[]> = {
   U16: FORMATIONS_11,
   U18: FORMATIONS_11,
   Senioren: FORMATIONS_11,
+  Z8: [
+    { id: '2-1-2', name: '2-1-2 (standaard)', positions: POS_Z8_2_1_2 },
+    { id: '2-2-1', name: '2-2-1', positions: POS_Z8_2_2_1 },
+    { id: '1-3-1', name: '1-3-1', positions: POS_Z8_1_3_1 },
+  ],
+  // Every indoor category from O9 up fields a keeper plus five — the same
+  // shapes U9's 6-tegen-6 already uses.
+  Z9: FORMATIONS_ZAAL,
+  Z10: FORMATIONS_ZAAL,
+  Z11: FORMATIONS_ZAAL,
+  Z12: FORMATIONS_ZAAL,
+  Z14: FORMATIONS_ZAAL,
+  Z16: FORMATIONS_ZAAL,
+  Z18: FORMATIONS_ZAAL,
 }
 
 function getFormationVariants(ag: AgeGroup): FormationVariant[] {
@@ -1038,6 +1102,10 @@ function isGameFinished(g: SavedGame): boolean {
   const remainingInPeriod = periodSec - (g.finalTime - periodStart)
   return currentPeriod >= periods && remainingInPeriod <= 0
 }
+// Several matches can fall on one day (indoor plays two or more), so ties on
+// date fall back to the scheduled start time.
+const compareGames = (a: SavedGame, b: SavedGame) => a.date.localeCompare(b.date) || (a.time ?? '').localeCompare(b.time ?? '')
+
 function formatRelativeTime(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime()
   const min = Math.round(diffMs / 60000)
@@ -1143,7 +1211,7 @@ function resizeImageToDataUrl(file: File, maxDim = 300, quality = 0.85): Promise
     reader.readAsDataURL(file)
   })
 }
-const ageGroupLabel = (ag: AgeGroup) => ag === 'Senioren' ? 'Sr.' : ag
+const ageGroupLabel = (ag: AgeGroup) => ag === 'Senioren' ? 'Sr.' : isIndoorAge(ag) ? `Zaal U${ag.slice(1)}` : ag
 
 function useLS<T>(key: string, init: T) {
   const [v, sv] = useState<T>(() => {
@@ -1568,6 +1636,110 @@ function FieldSVG({ half }: { half?: 'top' | 'bottom' } = {}) {
   )
 }
 
+// ── Indoor court SVG (zaalhockey, wooden floor) ───────────────────────────────
+// Same 62x97 viewBox and backline positions as FieldSVG so every position and
+// marker percentage works unchanged. A 40x20m court is scaled to the viewBox,
+// which makes the shooting circle (radius 9m around each goal post, joined by
+// a straight segment) a slightly squashed arc rather than a true circle.
+
+function IndoorCourtSVG() {
+  const cx = 31
+  const topY = 4.5
+  const botY = 92.5
+  const goalW = 9           // 3m goal
+  const rx = 25             // circle radius, scaled for the court's width
+  const ry = 19             // ... and for its length
+  const postL = cx - goalW / 2
+  const postR = cx + goalW / 2
+
+  const planks = Array.from({ length: 14 }, (_, i) => (
+    <g key={i}>
+      <rect x={i * 4.43} y="0" width="4.43" height="97" fill={i % 2 === 0 ? 'url(#woodA)' : 'url(#woodB)'} />
+      <line x1={i * 4.43} y1="0" x2={i * 4.43} y2="97" stroke="#8A5A2B" strokeOpacity="0.35" strokeWidth="0.12" />
+      {/* staggered end joints so it reads as laid boards, not stripes */}
+      {[0, 1, 2, 3].map(j => {
+        const y = (((i * 29) + j * 24) % 97)
+        return <line key={j} x1={i * 4.43} y1={y} x2={(i + 1) * 4.43} y2={y} stroke="#8A5A2B" strokeOpacity="0.28" strokeWidth="0.1" />
+      })}
+    </g>
+  ))
+
+  // Top circle: quarter-ellipses around each post joined by a straight line.
+  const topCircle = `M ${postL - rx} ${topY} A ${rx} ${ry} 0 0 0 ${postL} ${topY + ry} L ${postR} ${topY + ry} A ${rx} ${ry} 0 0 0 ${postR + rx} ${topY}`
+  const botCircle = `M ${postL - rx} ${botY} A ${rx} ${ry} 0 0 1 ${postL} ${botY - ry} L ${postR} ${botY - ry} A ${rx} ${ry} 0 0 1 ${postR + rx} ${botY}`
+  const dash = 6   // dashed outer line, 3m beyond the circle
+  const topDashed = `M ${postL - rx - dash} ${topY} A ${rx + dash} ${ry + dash * 0.8} 0 0 0 ${postL} ${topY + ry + dash * 0.8} L ${postR} ${topY + ry + dash * 0.8} A ${rx + dash} ${ry + dash * 0.8} 0 0 0 ${postR + rx + dash} ${topY}`
+  const botDashed = `M ${postL - rx - dash} ${botY} A ${rx + dash} ${ry + dash * 0.8} 0 0 1 ${postL} ${botY - ry - dash * 0.8} L ${postR} ${botY - ry - dash * 0.8} A ${rx + dash} ${ry + dash * 0.8} 0 0 1 ${postR + rx + dash} ${botY}`
+
+  return (
+    <svg className="absolute inset-0 w-full h-full" viewBox="0 0 62 97" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <linearGradient id="woodA" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#D9A86C" />
+          <stop offset="100%" stopColor="#CB9456" />
+        </linearGradient>
+        <linearGradient id="woodB" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#E1B47A" />
+          <stop offset="100%" stopColor="#D29B5C" />
+        </linearGradient>
+        <linearGradient id="woodSheen" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#fff" stopOpacity="0.18" />
+          <stop offset="45%" stopColor="#fff" stopOpacity="0" />
+          <stop offset="100%" stopColor="#000" stopOpacity="0.12" />
+        </linearGradient>
+        <radialGradient id="woodVignette" cx="50%" cy="42%" r="75%">
+          <stop offset="60%" stopColor="#3B2208" stopOpacity="0" />
+          <stop offset="100%" stopColor="#3B2208" stopOpacity="0.32" />
+        </radialGradient>
+        <clipPath id="courtClip">
+          <rect x="1" y={topY} width="60" height={botY - topY} />
+        </clipPath>
+      </defs>
+
+      {planks}
+      <rect x="0" y="0" width="62" height="97" fill="url(#woodSheen)" />
+      <rect x="0" y="0" width="62" height="97" fill="url(#woodVignette)" />
+
+      {/* Goals (behind the backlines) */}
+      <rect x={postL} y="1.2" width={goalW} height="3.3" rx="0.3" fill="#2B3140" stroke="#fff" strokeWidth="0.6" />
+      <rect x={postL} y={botY} width={goalW} height="3.3" rx="0.3" fill="#2B3140" stroke="#fff" strokeWidth="0.6" />
+
+      {/* Sideboards */}
+      <rect x="0.5" y={topY - 0.5} width="61" height={botY - topY + 1} fill="none" stroke="#5B3A1B" strokeWidth="1.1" strokeOpacity="0.85" />
+
+      {/* Court lines: a dark underlay keeps white readable on the light wood */}
+      <g fill="none" strokeLinejoin="round">
+        <g stroke="#4A2E12" strokeOpacity="0.35" strokeWidth="1.05">
+          <rect x="1" y={topY} width="60" height={botY - topY} />
+          <line x1="1" y1="48.5" x2="61" y2="48.5" />
+          <path d={topCircle} />
+          <path d={botCircle} />
+        </g>
+        <g stroke="#fff" strokeWidth="0.55">
+          <rect x="1" y={topY} width="60" height={botY - topY} />
+          <line x1="1" y1="48.5" x2="61" y2="48.5" />
+          <path d={topCircle} />
+          <path d={botCircle} />
+        </g>
+        <g clipPath="url(#courtClip)" stroke="#fff" strokeOpacity="0.85" strokeWidth="0.4" strokeDasharray="1.6 1.4">
+          <path d={topDashed} />
+          <path d={botDashed} />
+        </g>
+      </g>
+
+      {/* Center spot */}
+      <circle cx={cx} cy="48.5" r="0.55" fill="#fff" fillOpacity="0.9" />
+    </svg>
+  )
+}
+
+// Picks the right playing surface for an age group: the indoor wooden court,
+// the two side-by-side mini fields of O7/O8 outdoors, or the standard pitch.
+function PitchSVG({ ageGroup }: { ageGroup: AgeGroup }) {
+  if (isIndoorAge(ageGroup)) return <IndoorCourtSVG />
+  return ageGroup === 'U7' || ageGroup === 'U8' ? <DualFieldSVG /> : <FieldSVG />
+}
+
 // ── Dual Field Hockey Field SVG (U7/U8, landscape) ───────────────────────────
 // viewBox="0 0 140 97" — two mini-fields side by side
 
@@ -1720,7 +1892,7 @@ function FieldView({ ageGroup, slots, squad, oppMarkers, selected, dragOverPos, 
         const y = Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100))
         onBackgroundClick(x, y)
       }}>
-      {isDual ? <DualFieldSVG /> : <FieldSVG />}
+      <PitchSVG ageGroup={ageGroup} />
 
       {slots.map(slot => {
         const isBeingDragged = dragPreview?.type === 'field' && dragPreview.id === slot.posId
@@ -1903,7 +2075,7 @@ function ReadOnlyFieldView({ ageGroup, slots, squad, captainId }: { ageGroup: Ag
   return (
     <div className="flex justify-center">
       <div className="relative" style={{ width: `min(100%, calc((100dvh - 260px) * ${ratio}))`, aspectRatio: isDual ? '140/97' : '62/97' }}>
-      {isDual ? <DualFieldSVG /> : <FieldSVG />}
+      <PitchSVG ageGroup={ageGroup} />
 
       {slots.map(slot => {
         const player = getPlayer(slot.playerId)
@@ -1970,12 +2142,13 @@ function ReadOnlyFieldView({ ageGroup, slots, squad, captainId }: { ageGroup: Ag
 // since nothing here is tied to the actual on-field slots.
 
 function TacticsFieldEditor({
-  isDual, slots, squad, oppMarkers, board, tool, selectedMarker, fieldRef,
+  isDual, indoor, slots, squad, oppMarkers, board, tool, selectedMarker, fieldRef,
   selected, dragOverPos, dragPreview,
   onFieldClick, onMarkerClick, onMarkerMove, onArrowDrawn,
   onSquadSlotClick, onSquadMarkerPointerDown, onOppMarkerPointerDown, onOppMarkerClick,
 }: {
   isDual: boolean
+  indoor: boolean
   slots: PositionSlot[]
   squad: Player[]
   oppMarkers: OppMarker[]
@@ -2052,7 +2225,7 @@ function TacticsFieldEditor({
         if (a && Math.hypot(a.x2 - a.x1, a.y2 - a.y1) > 1.5) onArrowDrawn(a.x1, a.y1, a.x2, a.y2)
       }}
       onPointerCancel={() => { draggingRef.current = false; setDragArrow(null) }}>
-      {isCorner ? <FieldSVG half="bottom" /> : isDual ? <DualFieldSVG /> : <FieldSVG />}
+      {isCorner ? <FieldSVG half="bottom" /> : indoor ? <IndoorCourtSVG /> : isDual ? <DualFieldSVG /> : <FieldSVG />}
 
       {/* Live squad positions — kept fully interactive (same handlers as the
           normal veld view) so substitutions/swaps still work while sketching
@@ -2315,7 +2488,7 @@ function FormationVariantEditor({ ageGroup, variant, onBack }: { ageGroup: AgeGr
           onPointerMove={e => movePos(e.clientX, e.clientY)}
           onPointerUp={() => { draggingId.current = null }}
           onPointerLeave={() => { draggingId.current = null }}>
-          {isDual ? <DualFieldSVG /> : <FieldSVG />}
+          <PitchSVG ageGroup={ageGroup} />
           {positions.map(pos => (
             <div
               key={pos.id}
@@ -2531,10 +2704,10 @@ function HomeView({ user, games, onEditGame, onOpenHistory, onOpenMatch, onCreat
   // A match still being played today stays "next", not "last played" —
   // isGameFinished only flips once the day's over or the final period has
   // actually run out.
-  const nextMatch = [...ownGames].filter(g => !isGameFinished(g)).sort((a, b) => a.date.localeCompare(b.date))[0] ?? null
+  const nextMatch = [...ownGames].filter(g => !isGameFinished(g)).sort(compareGames)[0] ?? null
   const lastPlayed = [...ownGames]
     .filter(isGameFinished)
-    .sort((a, b) => b.date.localeCompare(a.date))[0] ?? null
+    .sort((a, b) => compareGames(b, a))[0] ?? null
   const nextMatchOpponent = nextMatch ? splitClubAndTeam(nextMatch.opponent) : null
   const lastPlayedOpponent = lastPlayed ? splitClubAndTeam(lastPlayed.opponent) : null
   // Players/supporters have nothing to prepare — the squad/formation is a
@@ -2596,6 +2769,7 @@ function HomeView({ user, games, onEditGame, onOpenHistory, onOpenMatch, onCreat
                 </span>
                 <span className="text-[11px] text-center leading-tight" style={{ color: 'var(--brand-a8bef0)' }}>
                   {new Date(nextMatch.date).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })}
+                  {nextMatch.time ? ` · ${nextMatch.time}` : ''}
                 </span>
               </div>
               <div className="flex-1 flex flex-col items-center gap-2 min-w-0">
@@ -2688,7 +2862,13 @@ function SetupView({ onStart, onProfile, onHome, user, authLoading, unreadNotifi
   const [team, setTeam] = useLS('fh_team', '')
   const [teamSuffix, setTeamSuffix] = useState('')
   const [teamNames, setTeamNames] = useState<string[]>([])
-  const ageGroup = team ? ageGroupFromTeamName(team) : 'U7'
+  // Veld (outdoor, the default) or zaal (indoor, with its own KNHB rules: other
+  // team sizes, match length and a wooden court). Only offered for age groups
+  // that play indoors at all; the choice maps onto the Z<n> age group.
+  const [surface, setSurface] = useState<'veld' | 'zaal'>('veld')
+  const outdoorAgeGroup = team ? ageGroupFromTeamName(team) : 'U7'
+  const indoorOption = indoorAgeGroup(outdoorAgeGroup)
+  const ageGroup = surface === 'zaal' && indoorOption ? indoorOption : outdoorAgeGroup
   const [opponent, setOpponent] = useState('')
   const [opponentTeam, setOpponentTeam] = useState('')
   const [opponentTeamSuffix, setOpponentTeamSuffix] = useState('')
@@ -2921,6 +3101,19 @@ function SetupView({ onStart, onProfile, onHome, user, authLoading, unreadNotifi
                       {' '}voor de officiële teamnamen en spelerslijst.
                     </p>
                   </>
+                )}
+                {team && indoorOption && (
+                  <div className="flex gap-2 mt-3">
+                    {(['veld', 'zaal'] as const).map(k => (
+                      <button key={k} onClick={() => setSurface(k)}
+                        className="flex-1 py-2 rounded-xl text-sm font-bold transition-colors"
+                        style={surface === k
+                          ? { background: 'var(--brand-1a3fab)', color: '#fff' }
+                          : { background: 'var(--brand-f8faff)', color: 'var(--brand-3b5299)', border: '1.5px solid var(--brand-d0dcfa)' }}>
+                        {k === 'veld' ? 'Veldhockey' : 'Zaalhockey'}
+                      </button>
+                    ))}
+                  </div>
                 )}
                 {team && (
                   <>
@@ -4807,6 +5000,7 @@ function GameView({ club, team, ageGroup, opponent, homeAway, squad: squadProp, 
             <div className="relative flex items-center justify-center w-full mx-auto" style={{ maxWidth: isDual ? '600px' : '330px' }}>
               <TacticsFieldEditor
                 isDual={isDual}
+                indoor={isIndoorAge(ageGroup)}
                 slots={slots}
                 squad={displaySquad}
                 oppMarkers={oppMarkers}
@@ -4915,9 +5109,11 @@ function GameView({ club, team, ageGroup, opponent, homeAway, squad: squadProp, 
                       <button onClick={() => addBoard(false)} className="text-xs font-bold" style={{ color: 'var(--brand-1a3fab)' }}>
                         + Opstelling
                       </button>
-                      <button onClick={() => addBoard(true)} className="text-xs font-bold" style={{ color: 'var(--brand-1a3fab)' }}>
-                        + Strafcorner
-                      </button>
+                      {!isIndoorAge(ageGroup) && (
+                        <button onClick={() => addBoard(true)} className="text-xs font-bold" style={{ color: 'var(--brand-1a3fab)' }}>
+                          + Strafcorner
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -5299,11 +5495,11 @@ function HistoryView({ games, user, authLoading, onDelete, onEdit, onProfile, on
   // narrow to whichever one the switcher above has selected before any of
   // the upcoming/played splitting below.
   const teamGames = selectedTeam ? games.filter(g => g.team === selectedTeam) : games
-  const upcomingGames = teamGames.filter(g => !isGameFinished(g)).sort((a, b) => a.date.localeCompare(b.date))
-  const playedGames = teamGames.filter(isGameFinished).sort((a, b) => b.date.localeCompare(a.date))
+  const upcomingGames = teamGames.filter(g => !isGameFinished(g)).sort(compareGames)
+  const playedGames = teamGames.filter(isGameFinished).sort((a, b) => compareGames(b, a))
   // "Alles" is one plain chronological list (oldest first) rather than the
   // two groups above stacked, which jumped back in time where they met.
-  const allGames = [...teamGames].sort((a, b) => a.date.localeCompare(b.date))
+  const allGames = [...teamGames].sort(compareGames)
   const filteredGames = filter === 'upcoming' ? upcomingGames : filter === 'played' ? playedGames : allGames
 
   return (
@@ -5426,6 +5622,7 @@ function HistoryView({ games, user, authLoading, onDelete, onEdit, onProfile, on
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-xs font-semibold" style={{ color: 'var(--brand-7b90c8)' }}>
                       {new Date(g.date).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' })}
+                      {g.time ? ` · ${g.time}` : ''}
                     </span>
                     <span className="text-xs font-bold uppercase" style={{ color: 'var(--brand-a8bef0)' }}>
                       {g.homeAway === 'Thuis' ? 'Thuis' : 'Uit'}

@@ -3,7 +3,7 @@ import { list as listBlobs } from '@vercel/blob'
 import { randomUUID } from './crypto.js'
 import { slugify } from './slug.js'
 import { SEED_TEAMS } from './seed-teams.js'
-import { TEAM_FIXTURES, ageGroupFromTeamName } from './team-fixtures.js'
+import { TEAM_FIXTURES, TEAM_INDOOR_FIXTURES, ageGroupFromTeamName, indoorAgeGroupFromTeamName } from './team-fixtures.js'
 import { TEAM_STAFF } from './team-staff-roster.js'
 import { CURRENT_VERSION, RELEASE_NOTES, RELEASE_NOTES_SKIP_EMAIL } from './changelog.js'
 import { sendNotificationEmail } from './email.js'
@@ -110,6 +110,21 @@ async function seedTeamFixtures() {
       ids.push(id)
       datas.push(JSON.stringify({
         id, date: fx.date, club: 'SC Muiden', team, ageGroup: ageGroupFromTeamName(team),
+        opponent: fx.opponent, homeAway: fx.homeAway, squad: [], slots: [], subs: [], oppMarkers: [],
+        goals: [], cards: [], tacticsBoards: [], playedSeconds: {}, media: [], notes: '', result: '',
+        scoreOwn: 0, scoreOpp: 0, finalTime: 0,
+      }))
+    }
+  }
+
+  // Indoor fixtures: several per team per day, so the id is keyed by start
+  // time (unique per team and day) rather than by the occurrence count above.
+  for (const [team, fixtures] of Object.entries(TEAM_INDOOR_FIXTURES)) {
+    for (const fx of fixtures) {
+      const id = `fixture-zaal-${slugify(team)}-${fx.date}-${fx.time.replace(':', '')}`
+      ids.push(id)
+      datas.push(JSON.stringify({
+        id, date: fx.date, time: fx.time, club: 'SC Muiden', team, ageGroup: indoorAgeGroupFromTeamName(team),
         opponent: fx.opponent, homeAway: fx.homeAway, squad: [], slots: [], subs: [], oppMarkers: [],
         goals: [], cards: [], tacticsBoards: [], playedSeconds: {}, media: [], notes: '', result: '',
         scoreOwn: 0, scoreOpp: 0, finalTime: 0,
